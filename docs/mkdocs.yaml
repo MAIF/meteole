@@ -80,6 +80,7 @@ nav:
     - Installation: installation.md
   - User Guide:
     - How to: how_to.md
+    - Observations: observations.md
   - Advanced User Guide:
     - Forecast:
       - Coverages: coverage_parameters.md

@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from meteole.clients import MeteoFranceClient
+from meteole.errors import MissingDataError
 
 
 def test_init_with_api_key():
@@ -121,4 +122,49 @@ def test_get_request_specific_error(mock_get_token, mock_get):
     response = api.get("DUMMY_PATH")
     assert response.status_code == 200
     assert response.json() == {"data": "some data"}
+    assert mock_get.call_count == 2
+
+
+@patch("requests.Session.get")
+def test_get_returns_order_not_ready_without_retrying(mock_get):
+    api = MeteoFranceClient(api_key="dummy_api_key")
+    api.RETRY_DELAY_SEC = 0
+    not_ready = MagicMock()
+    not_ready.status_code = 204
+    mock_get.return_value = not_ready
+
+    response = api.get("DPClim/v1/commande/fichier")
+
+    assert response.status_code == 204
+    assert mock_get.call_count == 1
+
+
+@patch("requests.Session.get")
+def test_get_raises_missing_data_on_order_production_failure(mock_get):
+    api = MeteoFranceClient(api_key="dummy_api_key")
+    api.RETRY_DELAY_SEC = 0
+    failure = MagicMock()
+    failure.status_code = 500
+    failure.text = (
+        '{"description": "production en \\u00e9chec (la commande contient une plage d\'absence de donn\\u00e9es)"}'
+    )
+    mock_get.return_value = failure
+
+    with pytest.raises(MissingDataError):
+        api.get("DPClim/v1/commande/fichier")
+    assert mock_get.call_count == 1
+
+
+@patch("requests.Session.get")
+def test_get_retries_other_internal_errors(mock_get):
+    api = MeteoFranceClient(api_key="dummy_api_key")
+    api.RETRY_DELAY_SEC = 0
+    error = MagicMock()
+    error.status_code = 500
+    error.text = "Internal Server Error"
+    ok = MagicMock()
+    ok.status_code = 200
+    mock_get.side_effect = [error, ok]
+
+    assert api.get("DUMMY_PATH").status_code == 200
     assert mock_get.call_count == 2

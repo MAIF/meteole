@@ -130,6 +130,12 @@ class MeteoFranceClient(BaseClient):
                     logger.debug("Successful request")
                     return resp
 
+                elif resp.status_code == HttpStatus.ORDER_NOT_READY:
+                    # Asynchronous orders (e.g. DPClim): the file is still being produced.
+                    # Let the caller decide how long to keep polling.
+                    logger.debug("Order not ready yet")
+                    return resp
+
                 elif self._is_token_expired(resp):
                     logger.info("Token expired, requesting a new one")
 
@@ -153,6 +159,14 @@ class MeteoFranceClient(BaseClient):
 
                 elif resp.status_code == HttpStatus.TOO_MANY_REQUESTS:
                     logger.warning("Too many requests")
+
+                elif resp.status_code == HttpStatus.INTERNAL_ERROR and self._is_order_production_failure(resp):
+                    # Deterministic failure of an asynchronous order: retrying will not help.
+                    logger.error("Order production failed")
+                    raise MissingDataError(resp.text)
+
+                elif resp.status_code == HttpStatus.INTERNAL_ERROR:
+                    logger.warning(f"Internal server error: {resp.text}")
 
                 elif (
                     resp.status_code == HttpStatus.BAD_GATEWAY
@@ -248,6 +262,16 @@ class MeteoFranceClient(BaseClient):
             token = resp.json()["access_token"]
 
         return token
+
+    @staticmethod
+    def _is_order_production_failure(response: Response) -> bool:
+        """Check whether a 500 response means that an asynchronous order could not be produced.
+
+        DPClim answers 500 with the message "production en échec" when the requested period contains no data
+        (e.g. the station was inactive). The accent may be JSON-escaped, so the accented letter is not matched.
+        """
+        text = response.text.lower()
+        return "production en" in text and "chec" in text
 
     def _is_token_expired(self, response: Response) -> bool:
         """(Protected)
