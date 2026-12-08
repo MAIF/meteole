@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Features
+* `DPClim.fetch_data` now polls the API until the ordered file is ready, instead of waiting a fixed delay. New `timeout` parameter (default 300 s). See #21
+* A failed order ("production en échec", e.g. the station was inactive over the period) now raises a `MissingDataError` right away instead of being retried.
+* Added an "Observations" page to the documentation.
+### Bugs
+* `get_stations(..., open_only=False)` no longer adds the neighbouring stations to the cache of the departement at each call.
+* `get_stations` now sorts the stations by distance when `lat` or `lon` is 0.
+* Removed a debug `print` from `get_station_info`.
+* Importing the observation classes no longer checks for `cfgrib`.
+
 ## [0.2.8] - October, 2026
 ### Features
 * Make logs more explicit when hitting too many request and wait exactly the required time before retrying the API. See #77
