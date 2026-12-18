@@ -1,4 +1,5 @@
 import unittest
+import unittest.mock
 from unittest.mock import MagicMock
 from datetime import datetime
 
@@ -99,3 +100,107 @@ class TestGetStations(unittest.TestCase):
         ]
         result = obs.get_stations("75", lat=48.8566, lon=2.3522, add_neighbours=False)
         self.assertEqual(result[0]["id"], "near")
+
+
+class TestGetStationsCache(unittest.TestCase):
+    def test_neighbours_do_not_pollute_cache(self):
+        obs, _ = make_obs()
+        obs._stations["2A"] = [{"id": "a", "lat": 41.9, "lon": 8.7, "posteOuvert": True}]
+        obs._stations["2B"] = [{"id": "b", "lat": 42.7, "lon": 9.4, "posteOuvert": True}]
+
+        first = obs.get_stations("2A", add_neighbours=True, open_only=False)
+        second = obs.get_stations("2A", add_neighbours=True, open_only=False)
+
+        self.assertEqual([s["id"] for s in first], ["a", "b"])
+        self.assertEqual([s["id"] for s in second], ["a", "b"])
+        self.assertEqual([s["id"] for s in obs._stations["2A"]], ["a"])
+
+    def test_sorted_when_longitude_is_zero(self):
+        obs, _ = make_obs()
+        obs._stations["33"] = [
+            {"id": "far", "lat": 44.0, "lon": -1.2, "posteOuvert": True},
+            {"id": "near", "lat": 44.8, "lon": 0.01, "posteOuvert": True},
+        ]
+        result = obs.get_stations("33", lat=44.8, lon=0.0, add_neighbours=False)
+        self.assertEqual(result[0]["id"], "near")
+
+
+class TestFetchStationInfoPadding(unittest.TestCase):
+    def test_station_id_is_zero_padded(self):
+        obs, client = make_obs()
+        client.get.return_value.json.return_value = [{"id": 1014002}]
+        self.assertEqual(obs._fetch_station_info("01014002")["id"], "01014002")
+
+
+class TestOrderData(unittest.TestCase):
+    def test_calls_order_endpoint_with_params(self):
+        obs, client = make_obs("daily")
+        client.get.return_value.json.return_value = {"elaboreProduitAvecDemandeResponse": {"return": "123"}}
+
+        order_id = obs._order_data("01014002", "2024-01-01T00:00:00Z", "2024-01-05T00:00:00Z")
+
+        self.assertEqual(order_id, "123")
+        url, kwargs = client.get.call_args[0][0], client.get.call_args[1]
+        self.assertTrue(url.endswith("/commande-station/quotidienne"))
+        self.assertEqual(
+            kwargs["params"],
+            {
+                "id-station": "01014002",
+                "date-deb-periode": "2024-01-01T00:00:00Z",
+                "date-fin-periode": "2024-01-05T00:00:00Z",
+            },
+        )
+
+
+def _response(status_code, text=""):
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.text = text
+    return resp
+
+
+ORDER_RESPONSE = {"elaboreProduitAvecDemandeResponse": {"return": "123"}}
+CSV = "POSTE;DATE;RR\n01014002;20240101;1,5\n01014002;20240102;0,0\n"
+
+
+class TestFetchData(unittest.TestCase):
+    def setUp(self):
+        patcher = unittest.mock.patch("meteole.climat.time.sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_polls_until_file_is_ready(self):
+        obs, client = make_obs("daily")
+        order = MagicMock()
+        order.json.return_value = ORDER_RESPONSE
+        client.get.side_effect = [order, _response(204), _response(204), _response(201, CSV)]
+
+        df = obs.fetch_data("01014002", "2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z", wait_for_file=1)
+
+        self.assertEqual(len(df), 2)
+        self.assertEqual(df["RR"].tolist(), [1.5, 0.0])
+        self.assertEqual(client.get.call_count, 4)
+        self.assertEqual(client.get.call_args[1]["params"], {"id-cmde": "123"})
+
+    def test_timeout_keeps_order_id(self):
+        obs, client = make_obs("daily")
+        order = MagicMock()
+        order.json.return_value = ORDER_RESPONSE
+        client.get.side_effect = [order] + [_response(204)] * 10
+
+        with unittest.mock.patch("meteole.climat.time.monotonic", side_effect=[0, 1, 2, 100]):
+            with self.assertRaises(TimeoutError):
+                obs.fetch_data("01014002", "2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z", timeout=10)
+        self.assertEqual(obs._order_id, "123")
+
+    def test_formats_datetimes(self):
+        obs, client = make_obs("hourly")
+        order = MagicMock()
+        order.json.return_value = ORDER_RESPONSE
+        client.get.side_effect = [order, _response(201, CSV)]
+
+        obs.fetch_data("01014002", datetime(2024, 1, 1, 10, 42), datetime(2024, 1, 1, 12, 5))
+
+        params = client.get.call_args_list[0][1]["params"]
+        self.assertEqual(params["date-deb-periode"], "2024-01-01T10:00:00Z")
+        self.assertEqual(params["date-fin-periode"], "2024-01-01T12:00:00Z")

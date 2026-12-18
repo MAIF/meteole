@@ -24,20 +24,15 @@ import datetime
 import logging
 import time
 from abc import ABC, abstractmethod
-from importlib.util import find_spec
 from io import StringIO
 from math import acos, cos, radians, sin
 from typing import Any
 
 import pandas as pd
 
-from meteole.clients import BaseClient
+from meteole.clients import BaseClient, HttpStatus
+from meteole.errors import GenericMeteofranceApiError
 
-if find_spec("cfgrib") is None:
-    raise ImportError(
-        "The 'cfgrib' module is required to read Arome and Arpege GRIB files. Please install it using:\n\n"
-        "  conda install -c conda-forge cfgrib\n\n"
-    )
 logger = logging.getLogger(__name__)
 
 NEIGHBOURS = {
@@ -286,7 +281,8 @@ class WeatherObservation(ABC):
         if departement not in self._stations:
             self._stations[departement] = self._fetch_stations(departement)
 
-        out = self._stations[departement]
+        # Work on a copy: extending the cached list would pollute the cache with neighbouring stations
+        out = list(self._stations[departement])
         if open_only:
             out = [station for station in out if station.get("posteOuvert", False)]
 
@@ -294,7 +290,7 @@ class WeatherObservation(ABC):
             for neighbour in NEIGHBOURS[departement]:
                 out.extend(self.get_stations(neighbour, add_neighbours=False, open_only=open_only))
 
-        if lat and lon:
+        if lat is not None and lon is not None:
             out = sort_stations_by_distance(lat, lon, out)
 
         return out
@@ -338,8 +334,6 @@ class WeatherObservation(ABC):
 
         response = response.json()[0]  # returns a list with one element
 
-        print(type(response["id"]))
-
         # There seem to be a bug in the API where the ID of the station has been transformed into an integer, which
         # suppresses leading zeros. We fix it here : convert to str and add leading zeros if necessary.
         # We checked that it is not due to the conversion in response.json() : it is already truncated in response.text
@@ -350,7 +344,12 @@ class WeatherObservation(ABC):
         return response
 
     def fetch_data(
-        self, station_id: str, start: datetime.datetime | str, end: datetime.datetime | str, wait_for_file: int = 5
+        self,
+        station_id: str,
+        start: datetime.datetime | str,
+        end: datetime.datetime | str,
+        wait_for_file: float = 5,
+        timeout: float = 300,
     ) -> pd.DataFrame:
         """Get observations for a station and a given time period. Fetching the data happens in two steps: first, an
             order is placed, it is processed by the server, and after a certain waiting time, the file is retrieved.
@@ -361,10 +360,17 @@ class WeatherObservation(ABC):
                 must be of the form : AAAA-MM-JJThh:mm:00Z, with minutes and hours depending on the frequency.
                 For hourly data, minutes must be 00. For daily data, hours and minutes must be 00:00. For 6-minute
                 data, minutes must be a multiple of 6 (00, 06, 12, 18, 24, 30, 36, 42, 48, 54).
-            wait_for_file (int): number of seconds to wait before retrieving the file after ordering it.
+            wait_for_file (float): number of seconds to wait between two attempts to retrieve the ordered file.
+            timeout (float): maximum number of seconds to wait for the file to be produced.
 
         Returns:
-            pd.DataFrame: The forecast for the specified time.
+            pd.DataFrame: The observations for the specified period.
+
+        Raises:
+            TimeoutError: the file was not produced within `timeout` seconds. The order ID is kept in
+                `self._order_id`.
+            MissingDataError: the order could not be produced, typically because the station did not record data
+                over the requested period.
         """
 
         if isinstance(start, datetime.datetime):
@@ -375,9 +381,7 @@ class WeatherObservation(ABC):
         # order data and retrieve order ID
         self._order_id = self._order_data(station_id, start, end)
 
-        # file is typically ready after a few seconds
-        time.sleep(wait_for_file)
-        file_content = self._retrieve_file(order_id=self._order_id)
+        file_content = self._wait_for_file(self._order_id, poll_interval=wait_for_file, timeout=timeout)
         return pd.read_csv(StringIO(file_content), delimiter=";", decimal=",")
 
     def _order_data(self, station_id: str, start: str, end: str) -> str:
@@ -392,15 +396,36 @@ class WeatherObservation(ABC):
         response = self._client.get(url, params=params).json()
         return response["elaboreProduitAvecDemandeResponse"]["return"]
 
-    def _retrieve_file(self, order_id: str) -> str:
-        """Retrieve the file corresponsing to order_id
-        HTTPERROR 204 indicates that the file is not yet ready
+    def _wait_for_file(self, order_id: str, poll_interval: float, timeout: float) -> str:
+        """Poll the API until the file corresponding to order_id is produced
 
         Returns .csv file content as a string
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            # The file is typically ready after a few seconds
+            time.sleep(poll_interval)
+            file_content = self._retrieve_file(order_id)
+            if file_content is not None:
+                return file_content
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Order {order_id} was not ready after {timeout}s. Retry later with `_retrieve_file('{order_id}')`."
+                )
+            logger.info(f"Order {order_id} not ready yet, retrying in {poll_interval}s")
+
+    def _retrieve_file(self, order_id: str) -> str | None:
+        """Retrieve the file corresponding to order_id
+
+        Returns .csv file content as a string, or None if the file is not ready yet (HTTP 204)
         """
         url = f"{self._entry_point}/commande/fichier"
         params = {"id-cmde": order_id}
         response = self._client.get(url, params=params)
+        if response.status_code == HttpStatus.ORDER_NOT_READY:
+            return None
+        if response.status_code not in (HttpStatus.OK, HttpStatus.FILE_SENT):
+            raise GenericMeteofranceApiError(response.text)
         return response.text
 
     def _format_datetime(self, dt: datetime.datetime) -> str:
