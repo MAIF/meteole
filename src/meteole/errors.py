@@ -36,7 +36,7 @@ class GenericMeteofranceApiError(Exception):
 
 
 class MissingDataError(Exception):
-    """Exception raised errors in the input data is missing"""
+    """Exception raised when the input data is missing"""
 
     def __init__(self, text: str) -> None:
         """Initialize the exception with an error message parsed from an XML

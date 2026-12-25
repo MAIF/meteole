@@ -14,7 +14,7 @@ class DPClim(WeatherObservation):
     """Access the "Données Climatologiques" data from Meteo-France API.
 
     Doc:
-        - https://https://portail-api.meteofrance.fr/web/fr/api/DonneesPubliquesClimatologie
+        - https://portail-api.meteofrance.fr/web/fr/api/DonneesPubliquesClimatologie
     """
 
     # Model constants
