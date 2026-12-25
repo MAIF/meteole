@@ -68,4 +68,4 @@ class ArpegePEForecast(WeatherForecast):
             ValueError: At least, one parameter is not good.
         """
         if self.territory not in AVAILABLE_ARPEGE_TERRITORY:
-            raise ValueError(f"The parameter precision must be in {AVAILABLE_ARPEGE_TERRITORY}")
+            raise ValueError(f"The parameter territory must be in {AVAILABLE_ARPEGE_TERRITORY}")
