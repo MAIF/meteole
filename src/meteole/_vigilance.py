@@ -4,7 +4,6 @@ import logging
 from typing import Any, final
 
 import pandas as pd
-from IPython.display import Image, display
 from requests import Response
 
 from meteole.clients import BaseClient, MeteoFranceClient
@@ -127,6 +126,12 @@ class Vigilance:
 
     def get_vignette(self) -> None:
         """Get png file."""
+        try:
+            from IPython.display import Image, display  # noqa: PLC0415
+        except ImportError as exc:
+            raise ImportError(
+                "IPython is required to display the vigilance image. Install it with 'pip install ipython'."
+            ) from exc
         path: str = self.VIGILANCE_BASE_PATH + self.API_VERSION + "/vignettenationale-J-et-J1/encours"
 
         logger.debug(f"GET {path}")

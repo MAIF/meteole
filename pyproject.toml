@@ -45,7 +45,7 @@ Documentation = "https://maif.github.io/meteole/home"
 Repository = "https://github.com/MAIF/meteole"
 
 [project.optional-dependencies]
-test = ["pytest", "coverage", "tox"]
+test = ["pytest", "coverage", "tox", "IPython"]
 doc = ["mkdocs-material", "mkdocstrings[python]"]
 dev = ["mypy", "pre-commit", "ruff"]
 all = ["meteole[test,doc,dev]"]
