@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import logging
-from io import BytesIO
 from typing import Any, final
 
-import matplotlib.image as mpimg
-import matplotlib.pyplot as plt
 import pandas as pd
+from IPython.display import Image, display
 from requests import Response
 
 from meteole.clients import BaseClient, MeteoFranceClient
@@ -135,17 +133,6 @@ class Vigilance:
         resp: Response = self._client.get(path)
 
         if resp.status_code == 200:
-            content: str | None = resp.headers.get("content-disposition")
-            if content is not None:
-                filename: str = content.split("filename=")[1]
-                filename = filename.strip('"')
-
-            with open(filename, "wb") as f:
-                f.write(resp.content)
-
-            img = mpimg.imread(BytesIO(resp.content), format="png")
-            plt.imshow(img)
-            plt.axis("off")
-            plt.show()
+            display(Image(data=resp.content, format="png"))
         else:
             resp.raise_for_status()

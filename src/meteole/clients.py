@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -186,7 +186,7 @@ class MeteoFranceClient(BaseClient):
                 try:
                     next_access_time = resp.json().get("nextAccessTime")
                     next_access_time_dt = datetime.strptime(next_access_time, "%Y-%b.-%d %H:%M:%S%z UTC")
-                    current_time = datetime.now(timezone.utc)
+                    current_time = datetime.now(UTC)
                     waiting_time = max(self.RETRY_DELAY_SEC, (next_access_time_dt - current_time).total_seconds() + 1)
                 except Exception:
                     waiting_time = attempt * self.RETRY_DELAY_SEC
