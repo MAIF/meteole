@@ -983,7 +983,7 @@ class WeatherForecast(ABC):
         # Get coverage id from run and indicator_name
         coverage_ids = [
             self._get_coverage_id(indicator_name, run, interval)
-            for indicator_name, interval in zip(indicator_names, intervals)
+            for indicator_name, interval in zip(indicator_names, intervals, strict=True)
         ]
 
         if forecast_horizons:
@@ -1008,7 +1008,7 @@ class WeatherForecast(ABC):
                     forecast_horizons=forecast_horizons,
                     temp_dir=temp_dir,
                 )
-                for coverage_id, height, pressure in zip(coverage_ids, heights, pressures)
+                for coverage_id, height, pressure in zip(coverage_ids, heights, pressures, strict=True)
             ]
             for ensemble_number in ([None] if (ensemble_numbers is None) else ensemble_numbers)
         ]
@@ -1091,7 +1091,7 @@ class WeatherForecast(ABC):
 
         invalid_coverage_ids = [
             coverage_id
-            for coverage_id, times in zip(coverage_ids, indicator_forecast_horizons)
+            for coverage_id, times in zip(coverage_ids, indicator_forecast_horizons, strict=True)
             if not set(forecast_horizons).issubset(times)
         ]
 
