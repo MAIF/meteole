@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * A failed order ("production en échec", e.g. the station was inactive over the period) now raises a `MissingDataError` right away instead of being retried.
 * Added an "Observations" page to the documentation.
 ### Bugs
+* DPClim checks observation periods before placing an order and includes station or departement identifiers in request errors. See #87.
 * `get_stations(..., open_only=False)` no longer adds the neighbouring stations to the cache of the departement at each call.
 * `get_stations` now sorts the stations by distance when `lat` or `lon` is 0.
 * Removed a debug `print` from `get_station_info`.

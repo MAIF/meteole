@@ -1,22 +1,4 @@
-"""
-in _fetch_capabilities, there is some error catching and logging going one. But not on the other fetch_...
-methods. I did not implement it here, perhaps it could be added to the client class so that it is common to all
-requests.
-On the same topic, if an error arrises in client.get, it is reraised with another more generic error, and
-(as far as I understand) the type of error is lost. It would be useful here to catch some errors to output more
-useful messages
-
-From the doc:
-erreur 404 "Not Found" lors de la recherche de stations => le département n'existe pas
-erreur 400 "Bad Request" lors de la recherche de métadonnées d'une station ou du passage d'une commande => la station n'existe pas
-erreur 400 "Bad Request" lors de la commande de données 6 minutes => la date de début est non conforme  :
-Pour les données 6 minutes, la règle est la suivante : les minutes doivent être un multiple de 6 (00, 06, 12, 18, 24, 30, 36, 42, 48, 54)
-erreur 400 "Bad Request" lors de la commande de données => la date de fin est dans le futur
-bad request with response body : la période demandée ne doit pas dépasser 1 an
-erreur 500 "Error: Internal Server Error" et message "production en échec (la commande contient une plage d'absence de
-données)" lors de la récupération d'une commande => la période recherchée est sur une période d'inactivité de la station
-
-"""
+"""Station lookup and historical observations from Météo-France."""
 
 from __future__ import annotations
 
@@ -29,9 +11,10 @@ from math import acos, cos, radians, sin
 from typing import Any
 
 import pandas as pd
+from requests import Response
 
 from meteole.clients import BaseClient, HttpStatus
-from meteole.errors import GenericMeteofranceApiError
+from meteole.errors import GenericMeteofranceApiError, MissingDataError
 
 logger = logging.getLogger(__name__)
 
@@ -312,7 +295,12 @@ class WeatherObservation(ABC):
 
         params = {"id-departement": _format_departement(departement)}
 
-        response = self._client.get(url, params=params)
+        try:
+            response = self._client.get(url, params=params)
+        except MissingDataError as exc:
+            if exc.status_code != HttpStatus.NOT_FOUND:
+                raise
+            raise MissingDataError(f"Unknown departement {departement}: {exc}", status_code=exc.status_code) from exc
         return response.json()
 
     def get_station_info(self, station_id: str) -> dict[str, Any]:
@@ -323,6 +311,16 @@ class WeatherObservation(ABC):
             self._stations_info[station_id] = self._fetch_station_info(station_id)
         return self._stations_info[station_id]
 
+    def _station_request(self, url: str, params: dict[str, Any]) -> Response:
+        """Provide station context for rejected metadata requests and orders."""
+        try:
+            return self._client.get(url, params=params)
+        except GenericMeteofranceApiError as exc:
+            if exc.status_code != HttpStatus.BAD_REQUEST:
+                raise
+            message = f"Request rejected for station {params['id-station']}. Check the station ID. API response: {exc}"
+            raise GenericMeteofranceApiError(message, status_code=exc.status_code) from exc
+
     def _fetch_station_info(self, station_id: str) -> dict[str, Any]:
         """
         Gets the information for a particular station
@@ -330,7 +328,7 @@ class WeatherObservation(ABC):
         url = f"{self._entry_point}/information-station"
         params = {"id-station": station_id}
 
-        response = self._client.get(url, params=params)
+        response = self._station_request(url, params)
 
         response = response.json()[0]  # returns a list with one element
 
@@ -367,6 +365,8 @@ class WeatherObservation(ABC):
             pd.DataFrame: The observations for the specified period.
 
         Raises:
+            ValueError: the end is in the future, the period exceeds one calendar year, or a six-minute
+                order starts off the six-minute grid.
             TimeoutError: the file was not produced within `timeout` seconds. The order ID is kept in
                 `self._order_id`.
             MissingDataError: the order could not be produced, typically because the station did not record data
@@ -377,6 +377,15 @@ class WeatherObservation(ABC):
             start = self._format_datetime(start)
         if isinstance(end, datetime.datetime):
             end = self._format_datetime(end)
+
+        start_utc = datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        end_utc = datetime.datetime.strptime(end, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        if self.frequency == "6m" and start_utc.minute % 6:
+            raise ValueError("For six-minute data the start minute must be a multiple of 6.")
+        if end_utc > datetime.datetime.now(datetime.timezone.utc):
+            raise ValueError("The end of the observation period cannot be in the future.")
+        if end_utc > start_utc + pd.DateOffset(years=1):
+            raise ValueError("The observation period cannot exceed one year.")
 
         # order data and retrieve order ID
         self._order_id = self._order_data(station_id, start, end)
@@ -393,7 +402,7 @@ class WeatherObservation(ABC):
 
         params = {"id-station": station_id, "date-deb-periode": start, "date-fin-periode": end}
 
-        response = self._client.get(url, params=params).json()
+        response = self._station_request(url, params).json()
         return response["elaboreProduitAvecDemandeResponse"]["return"]
 
     def _wait_for_file(self, order_id: str, poll_interval: float, timeout: float) -> str:
@@ -432,6 +441,9 @@ class WeatherObservation(ABC):
         """Checks and formats the start and end dates for ordering data
         Trims the datetimes to the appropriate precision
         """
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(datetime.timezone.utc)
+
         # Trim to proper precision
         dt = dt.replace(second=0, microsecond=0)
 

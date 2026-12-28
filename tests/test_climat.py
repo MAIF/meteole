@@ -1,9 +1,10 @@
 import unittest
 import unittest.mock
 from unittest.mock import MagicMock
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from meteole.clients import MeteoFranceClient
+from meteole.errors import GenericMeteofranceApiError, MissingDataError
 from meteole.climat import (
     WeatherObservation,
     _format_departement,
@@ -204,3 +205,57 @@ class TestFetchData(unittest.TestCase):
         params = client.get.call_args_list[0][1]["params"]
         self.assertEqual(params["date-deb-periode"], "2024-01-01T10:00:00Z")
         self.assertEqual(params["date-fin-periode"], "2024-01-01T12:00:00Z")
+
+
+class TestOrderValidation(unittest.TestCase):
+    def test_future_end_is_rejected_before_ordering(self):
+        obs, client = make_obs()
+        now = datetime.now(timezone.utc)
+        with self.assertRaisesRegex(ValueError, "future"):
+            obs.fetch_data("01014002", now, now + timedelta(days=1))
+        client.get.assert_not_called()
+
+    def test_period_longer_than_a_calendar_year_is_rejected(self):
+        obs, client = make_obs()
+        with self.assertRaisesRegex(ValueError, "one year"):
+            obs.fetch_data("01014002", "2023-01-01T00:00:00Z", "2024-01-01T01:00:00Z")
+        client.get.assert_not_called()
+
+    def test_leap_year_and_utc_conversion(self):
+        obs, client = make_obs()
+        client.get.return_value.json.return_value = ORDER_RESPONSE
+        start = datetime(2024, 1, 1, 1, tzinfo=timezone(timedelta(hours=1)))
+        with unittest.mock.patch.object(obs, "_wait_for_file", return_value=CSV):
+            obs.fetch_data("01014002", start, "2025-01-01T00:00:00Z")
+        self.assertEqual(client.get.call_args.kwargs["params"]["date-deb-periode"], "2024-01-01T00:00:00Z")
+
+    def test_invalid_six_minute_start(self):
+        obs, client = make_obs("6m")
+        with self.assertRaisesRegex(ValueError, "multiple of 6"):
+            obs.fetch_data("01014002", "2024-01-01T11:05:00Z", "2024-01-01T12:00:00Z")
+        client.get.assert_not_called()
+
+
+class TestStationErrors(unittest.TestCase):
+    def setUp(self):
+        client = MeteoFranceClient(api_key="dummy")
+        client._session = MagicMock()
+        self.get = client._session.get
+        self.obs = ConcreteObservation(client=client)
+
+    def test_missing_departement(self):
+        self.get.return_value = _response(404, "Not Found")
+        with self.assertRaisesRegex(MissingDataError, "departement 75"):
+            self.obs.get_stations("75")
+
+    def test_unknown_station(self):
+        self.get.return_value = _response(400, "Bad Request")
+        with self.assertRaisesRegex(GenericMeteofranceApiError, "station 99999999"):
+            self.obs.get_station_info("99999999")
+        with self.assertRaisesRegex(GenericMeteofranceApiError, "station 99999999"):
+            self.obs.fetch_data("99999999", "2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z")
+
+    def test_access_denied_is_not_a_station_error(self):
+        self.get.return_value = _response(403, "Forbidden")
+        with self.assertRaisesRegex(GenericMeteofranceApiError, "^Forbidden$"):
+            self.obs.get_station_info("99999999")
