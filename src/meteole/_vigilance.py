@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import logging
-from io import BytesIO
 from typing import Any, final
 
-import matplotlib.image as mpimg
-import matplotlib.pyplot as plt
 import pandas as pd
 from requests import Response
 
@@ -129,23 +126,18 @@ class Vigilance:
 
     def get_vignette(self) -> None:
         """Get png file."""
+        try:
+            from IPython.display import Image, display  # noqa: PLC0415
+        except ImportError as exc:
+            raise ImportError(
+                "IPython is required to display the vigilance image. Install it with 'pip install ipython'."
+            ) from exc
         path: str = self.VIGILANCE_BASE_PATH + self.API_VERSION + "/vignettenationale-J-et-J1/encours"
 
         logger.debug(f"GET {path}")
         resp: Response = self._client.get(path)
 
         if resp.status_code == 200:
-            content: str | None = resp.headers.get("content-disposition")
-            if content is not None:
-                filename: str = content.split("filename=")[1]
-                filename = filename.strip('"')
-
-            with open(filename, "wb") as f:
-                f.write(resp.content)
-
-            img = mpimg.imread(BytesIO(resp.content), format="png")
-            plt.imshow(img)
-            plt.axis("off")
-            plt.show()
+            display(Image(data=resp.content, format="png"))
         else:
             resp.raise_for_status()

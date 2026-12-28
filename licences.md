@@ -12,7 +12,6 @@ This file lists the licenses for the Python libraries used in this project, foll
 | `requests`       | 2.31.0          | **Apache 2.0**      | [View License](https://github.com/psf/requests/blob/main/LICENSE)      |
 | `xarray`         | 2024.5.0        | **Apache 2.0**      | [View License](https://github.com/pydata/xarray/blob/main/LICENSE)     |
 | `xmltodict`      | 0.13.0          | **MIT License**     | [View License](https://github.com/martinblech/xmltodict/blob/master/LICENSE) |
-| `matplotlib`     | 3.8.4           | **PSF License**     | [View License](https://github.com/matplotlib/matplotlib/blob/main/LICENSE/LICENSE) |
 
 ## Notes
 

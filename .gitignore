@@ -65,6 +65,7 @@ data/
 # Environments
 .env
 .venv
+uv.lock
 
 # Development tools
 .vscode
