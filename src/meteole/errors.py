@@ -15,11 +15,12 @@ class GenericMeteofranceApiError(Exception):
         description: More detailed description of the error.
     """
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, status_code: int | None = None) -> None:
         """Initialize the exception with an error message parsed from an XML
         string.
 
         Args:
+            status_code: HTTP response status, when available.
             text: XML string containing the error details,
                 expected to follow a specific schema with 'am:fault' as the root
                 element and 'am:message' and 'am:description' as child elements."""
@@ -32,17 +33,19 @@ class GenericMeteofranceApiError(Exception):
         except Exception:
             message = text
 
+        self.status_code = status_code
         super().__init__(message)
 
 
 class MissingDataError(Exception):
     """Exception raised errors in the input data is missing"""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, status_code: int | None = None) -> None:
         """Initialize the exception with an error message parsed from an XML
         string.
 
         Args:
+            status_code: HTTP response status, when available.
             text: XML string containing the error details,
                 expected to follow a specific schema with 'am:fault' as the root
                 element and 'am:message' and 'am:description' as child elements."""
@@ -58,4 +61,5 @@ class MissingDataError(Exception):
         except Exception:
             message = text
 
+        self.status_code = status_code
         super().__init__(message)

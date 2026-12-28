@@ -147,15 +147,15 @@ class MeteoFranceClient(BaseClient):
 
                 elif resp.status_code == HttpStatus.FORBIDDEN:
                     logger.error("Access forbidden")
-                    raise GenericMeteofranceApiError(resp.text)
+                    raise GenericMeteofranceApiError(resp.text, status_code=resp.status_code)
 
                 elif resp.status_code == HttpStatus.BAD_REQUEST:
                     logger.error("Parameter error")
-                    raise GenericMeteofranceApiError(resp.text)
+                    raise GenericMeteofranceApiError(resp.text, status_code=resp.status_code)
 
                 elif resp.status_code == HttpStatus.NOT_FOUND:
                     logger.error("Missing data")
-                    raise MissingDataError(resp.text)
+                    raise MissingDataError(resp.text, status_code=resp.status_code)
 
                 elif resp.status_code == HttpStatus.TOO_MANY_REQUESTS:
                     logger.warning("Too many requests")
@@ -163,7 +163,7 @@ class MeteoFranceClient(BaseClient):
                 elif resp.status_code == HttpStatus.INTERNAL_ERROR and self._is_order_production_failure(resp):
                     # Deterministic failure of an asynchronous order: retrying will not help.
                     logger.error("Order production failed")
-                    raise MissingDataError(resp.text)
+                    raise MissingDataError(resp.text, status_code=resp.status_code)
 
                 elif resp.status_code == HttpStatus.INTERNAL_ERROR:
                     logger.warning(f"Internal server error: {resp.text}")
